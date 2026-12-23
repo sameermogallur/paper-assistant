@@ -59,6 +59,62 @@ def title_similarity(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, a_norm, b_norm).ratio()
 
 
+# Words that carry no identifying information in a paper title. Kept deliberately
+# short: a long stoplist starts deciding which *content* words matter, which is
+# exactly the judgement this function is supposed to avoid making.
+TITLE_STOPWORDS = frozenset(
+    {
+        "a", "an", "the", "and", "or", "of", "for", "in", "on", "to", "with",
+        "by", "from", "at", "as", "is", "are", "be", "using", "via", "into",
+        "between", "their", "its", "this", "that", "these", "those",
+    }
+)
+
+_TITLE_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def title_tokens(title: str) -> set:
+    """Content words of a title, lowercased, punctuation and stopwords removed.
+
+    Single *letters* are dropped — they are author initials or fragments left
+    behind by hyphen splitting, never identifying content. Single *digits* are
+    kept, because they are often the only thing distinguishing two subjects
+    ("SARS-CoV-2" from "SARS-CoV-1", "type 2 diabetes" from "type 1").
+    """
+    if not title:
+        return set()
+    return {
+        t
+        for t in _TITLE_TOKEN_RE.findall(title.lower())
+        if (len(t) > 1 or t.isdigit()) and t not in TITLE_STOPWORDS
+    }
+
+
+def title_token_overlap(a: str, b: str) -> float:
+    """Lexical agreement between two titles, as a containment ratio in [0, 1].
+
+    Returns |A ∩ B| / min(|A|, |B|) over content-word sets — the *overlap
+    coefficient*, not Jaccard. Containment is the right statistic here because
+    the two sides are not comparable in length by construction:
+    `extract_title_from_ref()` is a heuristic that routinely captures more than
+    the title (a trailing journal name) or less (it truncates at the first
+    ". Capital"), and Crossref itself truncates titles at the colon for some
+    publishers. Jaccard would penalise all of that as disagreement, when it is
+    an artefact of how the two strings were obtained rather than evidence that
+    they describe different papers. Containment asks the question that actually
+    matters: are the shorter title's content words present in the longer one?
+
+    Purely lexical by design — no embedding model, no network, deterministic.
+    It exists to be an independent check on SPECTER, so it must not share
+    SPECTER's failure modes.
+    """
+    tokens_a = title_tokens(a)
+    tokens_b = title_tokens(b)
+    if not tokens_a or not tokens_b:
+        return 0.0
+    return len(tokens_a & tokens_b) / min(len(tokens_a), len(tokens_b))
+
+
 def extract_title_from_ref(ref: str) -> str:
     """Extract likely title from a citation string.
 

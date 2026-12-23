@@ -87,7 +87,7 @@ export default function SummaryAccordion({ summary = {} }) {
                     </div>
                     <span className="font-medium text-slate-900">{section.label}</span>
                     <Badge variant="secondary" className="ml-2 bg-slate-100 text-slate-600">
-                      AI Summary
+                      Report Summary
                     </Badge>
                   </div>
                 </AccordionTrigger>
@@ -109,7 +109,7 @@ export default function SummaryAccordion({ summary = {} }) {
       ) : (
         <div className="p-12 rounded-xl bg-slate-50 border border-slate-100 text-center">
           <FileText className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-500">No AI summary available for this paper</p>
+          <p className="text-slate-500">No report summary available for this paper</p>
         </div>
       )}
     </div>

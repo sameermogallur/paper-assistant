@@ -15,11 +15,19 @@ from app.utils.helpers import (
     sleep_with_backoff,
     extract_title_from_ref,
     title_similarity,
+    title_tokens,
+    title_token_overlap,
     first_year,
 )
 from app.services.embeddings import get_specter_model
 
 logger = logging.getLogger(__name__)
+
+# Minimum lexical title agreement required before a reference may be called
+# "verified". See the comment at the status ladder in _verify_one() for the
+# calibration behind these two numbers.
+LEXICAL_TITLE_GATE = 0.70
+MIN_SHARED_TITLE_TOKENS = 2
 
 
 async def crossref_query(
@@ -83,6 +91,9 @@ async def _verify_one(http: httpx.AsyncClient, reference: str) -> Citation:
         base = 0.0
         title_sim_val = 0.0
         doi_ok = False
+        # Set by whichever branch below finds a candidate; needed again at the
+        # status ladder for the lexical gate, so it is bound up front.
+        guessed_title = ""
 
         if doi_in_ref:
             work_url = f"https://api.crossref.org/works/{doi_in_ref}"
@@ -159,9 +170,61 @@ async def _verify_one(http: httpx.AsyncClient, reference: str) -> Citation:
                 doi_ok = True
 
             confidence = max(0.0, min(100.0, base + 40.0 * title_sim_val + boost))
-            status = "verified" if confidence >= 75.0 else "suspicious" if confidence >= 45.0 else "not_found"
+
+            # --- Lexical title gate -------------------------------------------------
+            # "verified" additionally requires that the reference's title and the
+            # matched work's title share content words. This is a *necessary*
+            # condition on top of the confidence threshold, not another term added
+            # into it, so a high similarity score can no longer carry the label on
+            # its own.
+            #
+            # Why it is needed: on the DOI path a resolving DOI already contributes
+            # base 30 plus the 30-point DOI-echo boost = 60 points before any title
+            # is compared, so clearing 75 needs only 40 * title_sim >= 15, i.e.
+            # title_sim >= 0.375. With USE_SEMANTIC_MATCHING=1 (the shipped default)
+            # title_sim is SPECTER cosine, whose floor for completely unrelated
+            # scientific titles is around 0.5 — above that bar. So every reference
+            # with a resolvable DOI verified, whether or not the DOI pointed at the
+            # right paper. The gate has to be lexical precisely so that it cannot
+            # share that failure mode.
+            #
+            # Threshold calibration (containment ratio, see title_token_overlap):
+            #   true match, clean text .................... 1.00  (9/9 labelled pairs)
+            #   true match, one word split by pypdf ....... 0.75  (4+ content words)
+            #   same field, different paper ............... 0.33 - 0.60
+            #   unrelated article (typo'd DOI resolving
+            #     to something else; fabricated reference)  0.00  (4/4 labelled pairs)
+            # 0.70 sits above every measured near-miss and at/below the floor for a
+            # true match that lost one word to PDF text extraction. The failure the
+            # gate actually closes measures 0.00, so the exact cut is not delicate;
+            # 0.70 buys margin against same-topic near-misses as well.
+            #
+            # Accepted cost: a correct match whose title is badly mangled by pypdf,
+            # or whose title is only two or three content words long, is downgraded
+            # from "verified" to "suspicious" rather than certified. For an
+            # integrity tool that is the safe direction — "suspicious" means "a
+            # human should look at this", and a false "verified" is the failure that
+            # costs the tool its credibility.
+            #
+            # MIN_SHARED_TITLE_TOKENS guards the degenerate case the ratio alone
+            # cannot: if the title extractor yields a single content word and that
+            # word appears in the candidate, containment is trivially 1.00.
+            item_title = item.get("title", [""])[0] if item.get("title") else ""
+            lexical_overlap = title_token_overlap(guessed_title, item_title)
+            shared_tokens = len(title_tokens(guessed_title) & title_tokens(item_title))
+            lexical_ok = (
+                lexical_overlap >= LEXICAL_TITLE_GATE
+                and shared_tokens >= MIN_SHARED_TITLE_TOKENS
+            )
+
+            if confidence >= 75.0 and lexical_ok:
+                status = "verified"
+            elif confidence >= 45.0:
+                status = "suspicious"
+            else:
+                status = "not_found"
             explanation = (
-                f"base:{base:.0f} title_sim:{title_sim_val:.2f} "
+                f"base:{base:.0f} title_sim:{title_sim_val:.2f} lex:{lexical_overlap:.2f} "
                 f"year:{'✓' if year_ok else '—'} authors:{'✓' if authors_ok else '—'} doi:{'✓' if doi_ok else '—'}"
             )
             result = Citation(

@@ -6,8 +6,33 @@ from app.services import statistics as stats_svc
 
 logger = logging.getLogger(__name__)
 
+# Below this many characters there is nothing to score: every transparency
+# marker the heuristic looks for would be absent because the text is absent,
+# which the old code scored as a confident 65/C on an empty string. Matches the
+# cutoff ingest.py and the /api/analyze_pdf route already use to decide
+# extraction_method == "failed_needs_ocr", so the grade and the extraction
+# method can never disagree about whether a document was readable.
+MIN_SCORABLE_CHARS = 100
+
+# Sentinel grade for "not scored", distinct from every real grade (A–F) so a
+# caller cannot mistake it for a bad score. The score itself is None, not 0,
+# for the same reason: 0 means "scored, and scored badly".
+NEEDS_OCR_GRADE = "needs_ocr"
+
 
 async def calculate_truthiness(text: str, field: Optional[str] = None) -> TruthinessResult:
+    if len(text) < MIN_SCORABLE_CHARS:
+        return TruthinessResult(
+            score=None,
+            reasons=[
+                "Not enough extractable text to score "
+                f"({len(text)} characters, minimum {MIN_SCORABLE_CHARS}). "
+                "The document is probably scanned and needs OCR."
+            ],
+            grade=NEEDS_OCR_GRADE,
+            disclaimer="This is a heuristic analysis, not peer review. Use as a preliminary signal only.",
+        )
+
     stats = await stats_svc.extract_statistics(text)
     flags = stats.red_flags
 

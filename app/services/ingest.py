@@ -194,7 +194,13 @@ async def ingest_paper(
             confidence=cite.confidence,
         ))
 
-    await _try_store_embedding(db, paper.id, full_text)
+    # Don't embed a document we could not read. An embedding of (near-)empty
+    # text is still a valid 768-dim vector, so it lands in the library and
+    # /api/papers/{id}/similar happily ranks it as e.g. "57% similar" to real
+    # papers — a similarity score computed from nothing. No embedding means the
+    # paper is simply absent from similarity results, which is correct.
+    if report.extraction_method != "failed_needs_ocr":
+        await _try_store_embedding(db, paper.id, full_text)
 
     db.commit()
     db.refresh(paper)

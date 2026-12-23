@@ -168,7 +168,56 @@ async def test_ingest_new_paper_creates_report_row(db, tmp_path):
     ).scalars().all()
     assert len(reports) == 1
     assert reports[0].analyzer_version == ANALYZER_VERSION
-    assert reports[0].integrity_grade in ("A", "B", "C", "D", "F", "N/A")
+    # _minimal_pdf() is a blank page, so this ingest takes the no-text path and
+    # now stores "needs_ocr" rather than the grade C it used to invent.
+    assert reports[0].integrity_grade in ("A", "B", "C", "D", "F", "N/A", "needs_ocr")
+
+
+# ---------------------------------------------------------------------------
+# Unreadable documents: no grade, no embedding
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_failed_extraction_is_not_scored_and_not_embedded(db, tmp_path):
+    """A PDF with no extractable text must get no score and no embedding.
+
+    Both halves matter. An embedding built from empty text is still a valid
+    768-dim vector, so the paper would sit in /library graded C and come back
+    from /api/papers/{id}/similar as e.g. "57% similar" to real papers — a
+    similarity computed from nothing. Home.jsx catches failed_needs_ocr on
+    upload, but by then ingest has already committed the row.
+    """
+    pdf_bytes = _minimal_pdf()  # blank page, no text
+
+    with patch("app.services.references.verify_references", new=AsyncMock(return_value=[])), \
+         patch("app.services.ingest._try_store_embedding", new=AsyncMock()) as embed:
+        result = await ingest_paper(db=db, http=None, pdf_bytes=pdf_bytes,
+                                    filename="scanned.pdf", pdf_dir=tmp_path / "pdfs")
+
+    assert result.report.extraction_method == "failed_needs_ocr"
+    assert result.report.integrity_score is None
+    assert result.report.integrity_grade == "needs_ocr"
+
+    embed.assert_not_awaited()
+    assert db.execute(select(Embedding)).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_successful_extraction_is_still_embedded(db, tmp_path):
+    """The guard must be specific to failed extraction — a readable paper is
+    still embedded."""
+    pdf_bytes = _minimal_pdf()
+    fake_text = "A" * 200  # long enough for the full analysis path
+
+    with patch("app.services.references.verify_references", new=AsyncMock(return_value=[])), \
+         patch("app.services.ingest.extract_text_from_pdf_bytes", return_value=(fake_text, 1)), \
+         patch("app.services.ingest._try_store_embedding", new=AsyncMock()) as embed:
+        result = await ingest_paper(db=db, http=object(), pdf_bytes=pdf_bytes,
+                                    filename="paper.pdf", pdf_dir=tmp_path / "pdfs")
+
+    assert result.report.extraction_method == "native"
+    assert result.report.integrity_score is not None
+    embed.assert_awaited_once()
 
 
 @pytest.mark.asyncio

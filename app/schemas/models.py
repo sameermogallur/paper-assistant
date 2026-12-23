@@ -42,9 +42,12 @@ class StatisticsResult(BaseModel):
 
 
 class TruthinessResult(BaseModel):
-    score: int = Field(ge=0, le=100)
+    # score is None and grade is "needs_ocr" when there was too little text to
+    # score at all (see integrity.calculate_truthiness). None means "not
+    # scored"; 0 would mean "scored, and scored badly".
+    score: Optional[int] = Field(default=None, ge=0, le=100)
     reasons: List[str]
-    grade: str
+    grade: Optional[str] = None
     disclaimer: str = "This is a heuristic analysis, not peer review"
 
 
@@ -62,8 +65,9 @@ class IntegrityReport(BaseModel):
 
     statistics: StatisticsResult
 
-    integrity_score: int = Field(ge=0, le=100)
-    integrity_grade: str
+    # None / "needs_ocr" when text extraction produced too little text to score.
+    integrity_score: Optional[int] = Field(default=None, ge=0, le=100)
+    integrity_grade: Optional[str] = None
     integrity_signals: List[str]
 
     intext_total: int

@@ -14,7 +14,7 @@ const defaultSteps = [
   { id: 'citations', label: 'Verifying Sources', icon: Search },
   { id: 'statistics', label: 'Extracting Data', icon: BarChart3 },
   { id: 'quality', label: 'Calculating Quality Score', icon: Award },
-  { id: 'summary', label: 'Generating AI Summary', icon: Brain },
+  { id: 'summary', label: 'Building report', icon: Brain },
   { id: 'complete', label: 'Analysis Complete', icon: CheckCircle2 }
 ];
 
