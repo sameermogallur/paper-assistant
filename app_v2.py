@@ -383,6 +383,20 @@ if uploaded_file:
                         score = result['score']
                         grade = result['grade']
                         
+                        if score is None:
+                            # Too little extractable text to score (scanned PDF).
+                            # The API returns score=None / grade="needs_ocr" rather
+                            # than inventing a number; don't render a 0/100 bar for it.
+                            st.warning(
+                                "# Not scored\n\n"
+                                "There was too little extractable text to score this "
+                                "document. It is probably scanned and needs OCR."
+                            )
+                            for reason in result.get('reasons', []):
+                                st.caption(reason)
+                            st.caption(result['disclaimer'])
+                            st.stop()
+                        
                         if score >= 80:
                             st.success(f"# Score: {score}/100 (Grade: {grade})")
                             st.balloons()
